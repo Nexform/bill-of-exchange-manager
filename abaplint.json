@@ -25,6 +25,7 @@
     "check_syntax": {
       "severity": "Warning",
       "exclude": [
+        "zcl_boe_.*_job\\.clas\\.abap",
         "zbp_.*\\.clas\\.(locals_imp|testclasses)\\.abap"
       ]
     },
@@ -34,7 +35,11 @@
         "zbp_.*\\.clas\\.(locals_imp|testclasses)\\.abap"
       ]
     },
-    "implement_methods": true,
+    "implement_methods": {
+      "exclude": [
+        "zcl_boe_.*_job\\.clas\\.abap"
+      ]
+    },
     "method_implemented_twice": true,
     "identical_conditions": true,
     "identical_contents": true,

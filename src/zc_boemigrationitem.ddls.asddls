@@ -31,6 +31,8 @@ define view entity ZC_BoEMigrationItem
       IsRegisterOnly,
       LegacyReference,
       Note,
+      AccountingDocument,
+      FiscalYear,
       LocalLastChangedAt,
       _Run      : redirected to parent ZC_BoEMigrationRun,
       _Messages : redirected to composition child ZC_BoEMigrationMessage

@@ -10,6 +10,7 @@ define behavior for ZC_BoEMigrationRun alias Run
   use delete;
 
   use action checkFile;
+  use action migrate;
 
   use action Edit;
   use action Activate;

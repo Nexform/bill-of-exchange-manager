@@ -14,6 +14,18 @@
 INTERFACE zif_boe_posting
   PUBLIC.
 
+  CONSTANTS:
+    "! Who owes the bill - the fixed values of {@link DOMA:zboe_direction}.
+    BEGIN OF direction,
+      "! Received from a customer.
+      receivable TYPE zboe_direction VALUE 'R',
+      "! Issued to a supplier.
+      payable    TYPE zboe_direction VALUE 'P',
+    END OF direction.
+
+  "! Severities of a message that stop a request.
+  CONSTANTS blocking_severities TYPE c LENGTH 3 VALUE 'EAX'.
+
   TYPES:
     "! The bill of exchange as the register knows it. No accounts: which
     "! accounts and indicators a status maps to is configuration of the adapter.
@@ -88,7 +100,8 @@ INTERFACE zif_boe_posting
   "! Writes nothing and never commits.
   "!
   "! @parameter request | The event as it would be passed to {@link zif_boe_posting.METH:post}
-  "! @parameter result  | Findings; no entry of severity E, A or X means the request can be posted
+  "! @parameter result  | Findings; the request can be posted when none has a severity of
+  "!                    {@link zif_boe_posting.DATA:blocking_severities}
   METHODS check
     IMPORTING request       TYPE request
     RETURNING VALUE(result) TYPE messages.
