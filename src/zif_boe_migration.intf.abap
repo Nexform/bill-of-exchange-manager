@@ -8,32 +8,33 @@ INTERFACE zif_boe_migration
   CONSTANTS:
     "! The statuses of a migration run - the fixed values of {@link DOMA:zboe_run_status}.
     BEGIN OF run_status,
-      "! The file can be uploaded, checked and corrected.
+      "! No cheque is migrated yet: the file can be uploaded, checked and corrected.
       open                  TYPE zboe_run_status VALUE '10',
-      "! Waiting for the background processing; the run is locked for changes.
+      "! Waiting for the background job; the run is locked for changes.
       queued                TYPE zboe_run_status VALUE '20',
-      "! The background processing is creating the bills.
+      "! The background job is posting the cheques.
       in_process            TYPE zboe_run_status VALUE '30',
-      "! Every item that was not excluded has become a bill.
+      "! Every cheque is migrated.
       completed             TYPE zboe_run_status VALUE '40',
-      "! Some items failed; they can be corrected and processed again.
+      "! Some cheques are migrated, others are not; only those can be processed again.
       completed_with_errors TYPE zboe_run_status VALUE '50',
-      "! Given up before any bill was created.
+      "! Given up before any cheque was migrated.
       cancelled             TYPE zboe_run_status VALUE '90',
     END OF run_status.
 
   CONSTANTS:
     "! The statuses of a row of the migration file - the fixed values of {@link DOMA:zboe_item_status}.
     BEGIN OF item_status,
-      "! The row passed every check and can become a bill.
+      "! The row passed every check and can be migrated.
       ready      TYPE zboe_item_status VALUE '10',
       "! A check found an error; the row is corrected in the file and the file is checked again.
       has_errors TYPE zboe_item_status VALUE '20',
-      "! The background processing is creating the bill.
+      "! The document is being posted. A cheque that stays in this status may have a
+      "! document or not: it is looked for when the run is processed again.
       in_process TYPE zboe_item_status VALUE '30',
-      "! The bill is in the register.
+      "! The cheque has its document, or needs none.
       migrated   TYPE zboe_item_status VALUE '40',
-      "! The bill could not be created.
+      "! The cheque has no document.
       failed     TYPE zboe_item_status VALUE '50',
     END OF item_status.
 

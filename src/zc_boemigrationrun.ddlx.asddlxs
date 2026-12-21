@@ -38,7 +38,8 @@ annotate view ZC_BoEMigrationRun with
   RunUUID;
 
   @UI.fieldGroup: [ { qualifier: 'Run', position: 10 } ]
-  @UI.identification: [ { type: #FOR_ACTION, dataAction: 'checkFile', label: 'Check File', position: 10 } ]
+  @UI.identification: [ { type: #FOR_ACTION, dataAction: 'checkFile', label: 'Check File', position: 10 },
+                        { type: #FOR_ACTION, dataAction: 'migrate', label: 'Migrate', position: 20 } ]
   @UI.lineItem: [ { position: 10 } ]
   Description;
 
@@ -75,6 +76,15 @@ annotate view ZC_BoEMigrationRun with
 
   @UI.fieldGroup: [ { qualifier: 'File', position: 30 } ]
   ErrorCount;
+
+  @UI.fieldGroup: [ { qualifier: 'File', position: 40 } ]
+  MigratedCount;
+
+  @UI.fieldGroup: [ { qualifier: 'Admin', position: 50 } ]
+  JobName;
+
+  @UI.fieldGroup: [ { qualifier: 'Admin', position: 60 } ]
+  JobCount;
 
   @UI.fieldGroup: [ { qualifier: 'Admin', position: 10 } ]
   @UI.lineItem: [ { position: 60 } ]

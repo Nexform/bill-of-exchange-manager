@@ -29,6 +29,8 @@ define view entity ZR_BoEMigrationItem
       register_only         as IsRegisterOnly,
       legacy_reference      as LegacyReference,
       note                  as Note,
+      accounting_document   as AccountingDocument,
+      fiscal_year           as FiscalYear,
       @Semantics.systemDateTime.localInstanceLastChangedAt: true   // etag master
       local_last_changed_at as LocalLastChangedAt,
       _Run,

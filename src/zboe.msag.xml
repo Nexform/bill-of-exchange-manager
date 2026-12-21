@@ -194,6 +194,30 @@
      <MSGNR>070</MSGNR>
      <TEXT>A drawee bank needs the country of the bank</TEXT>
     </T100>
+    <T100>
+     <SPRSL>E</SPRSL>
+     <ARBGB>ZBOE</ARBGB>
+     <MSGNR>080</MSGNR>
+     <TEXT>Migration started in the background. Refresh to see its progress</TEXT>
+    </T100>
+    <T100>
+     <SPRSL>E</SPRSL>
+     <ARBGB>ZBOE</ARBGB>
+     <MSGNR>081</MSGNR>
+     <TEXT>The run is not waiting for its migration or is locked by another user</TEXT>
+    </T100>
+    <T100>
+     <SPRSL>E</SPRSL>
+     <ARBGB>ZBOE</ARBGB>
+     <MSGNR>082</MSGNR>
+     <TEXT>The migration run could not be saved</TEXT>
+    </T100>
+    <T100>
+     <SPRSL>E</SPRSL>
+     <ARBGB>ZBOE</ARBGB>
+     <MSGNR>083</MSGNR>
+     <TEXT>The background job of the migration could not be scheduled</TEXT>
+    </T100>
    </T100>
   </asx:values>
  </asx:abap>

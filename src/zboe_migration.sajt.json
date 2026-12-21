@@ -1,0 +1,19 @@
+{
+  "formatVersion": "1",
+  "header": {
+    "description": "Bill of exchange: migration run",
+    "originalLanguage": "en",
+    "abapLanguageVersion": "cloudDevelopment"
+  },
+  "generalInformation": {
+    "catalogName": "ZBOE_MIGRATION"
+  },
+  "parameters": {
+    "singleValueParameters": [
+      {
+        "name": "RUNUUID",
+        "value": ""
+      }
+    ]
+  }
+}

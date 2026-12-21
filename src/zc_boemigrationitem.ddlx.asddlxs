@@ -84,6 +84,14 @@ annotate view ZC_BoEMigrationItem with
   @UI.fieldGroup: [ { qualifier: 'Cheque', position: 120 } ]
   Note;
 
+  @UI.fieldGroup: [ { qualifier: 'Cheque', position: 130 } ]
+  @UI.lineItem: [ { position: 80 } ]
+  AccountingDocument;
+
+  @UI.fieldGroup: [ { qualifier: 'Cheque', position: 140 } ]
+  @UI.lineItem: [ { position: 90 } ]
+  FiscalYear;
+
   @UI.fieldGroup: [ { qualifier: 'Bank', position: 10 } ]
   DraweeBankCountry;
 

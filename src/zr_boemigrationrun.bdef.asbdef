@@ -5,6 +5,7 @@ with draft;
 // authorizations are added as the last step before the first productive use; until then the
 // global authorization check of the behavior pool grants every operation
 define behavior for ZR_BoEMigrationRun alias Run
+with additional save // schedules the background job of a run whose migration was requested
 persistent table ztboe_run
 draft table ztboe_run_d
 lock master
@@ -12,15 +13,16 @@ total etag LastChangedAt
 authorization master ( global )
 etag master LocalLastChangedAt
 {
+  // a run is changed and deleted only while none of its cheques is migrated: it is the record of what was posted
   create;
-  update;
-  delete;
+  update ( features : instance );
+  delete ( features : instance );
 
   // the cheques of a run come from its file only: the check of the file creates them
   association _Items { internal create; with draft; }
 
   field ( readonly, numbering : managed ) RunUUID;
-  field ( readonly ) Status, ItemCount, ErrorCount;
+  field ( readonly ) Status, ItemCount, ErrorCount, MigratedCount, JobName, JobCount;
   field ( readonly ) CreatedBy, CreatedAt, LastChangedBy, LastChangedAt, LocalLastChangedAt;
   field ( mandatory ) Description, CompanyCode, PostingDate;
 
@@ -34,6 +36,13 @@ etag master LocalLastChangedAt
   // no side effects for the list of cheques: they are not part of the 7.57 syntax, the minimum release
   action ( features : instance ) checkFile result [1] $self;
 
+  // hands the run to a background job, which posts the cheques; repeated, it takes the cheques that are not migrated yet
+  action ( features : instance ) migrate result [1] $self;
+
+  // the two ends of the background job; for ABAP consumers only, the projection does not offer them
+  action startProcessing;
+  action finishProcessing;
+
   // the description is how users tell their runs apart
   validation validateDescription on save { create; field Description; }
 
@@ -43,7 +52,7 @@ etag master LocalLastChangedAt
   // the posting date of the run is the posting date of every document it creates
   validation validatePostingDate on save { create; field PostingDate; }
 
-  draft action Edit;
+  draft action ( features : instance ) Edit;
   // plain Activate: the optimized variant is not part of the 7.57 syntax, the minimum release of the core
   draft action Activate;
   draft action Discard;
@@ -67,6 +76,9 @@ etag master LocalLastChangedAt
       FileName           = file_name;
       ItemCount          = item_count;
       ErrorCount         = error_count;
+      MigratedCount      = migrated_count;
+      JobName            = job_name;
+      JobCount           = job_count;
       CreatedBy          = created_by;
       CreatedAt          = created_at;
       LastChangedBy      = last_changed_by;
@@ -88,12 +100,17 @@ etag master LocalLastChangedAt
   internal delete;
 
   association _Run { with draft; }
-  association _Messages { internal create; with draft; }
+  // besides the check of the file, the background job creates messages; the projection does not offer it
+  association _Messages { create; with draft; }
+
+  // what became of a cheque in the background job; for ABAP consumers only, the projection does not offer it
+  action recordResult parameter ZA_BoEItemResult;
 
   field ( readonly, numbering : managed ) ItemUUID;
   field ( readonly ) RunUUID, RowNumber, ItemStatus, BoENumber, Customer, Amount, Currency, DueDate, IssueDate;
   field ( readonly ) TargetStatus, DrawerName, DraweeBankCountry, DraweeBank, DraweeBankName, DraweeAccount;
-  field ( readonly ) HouseBank, HouseBankAccount, IsRegisterOnly, LegacyReference, Note, LocalLastChangedAt;
+  field ( readonly ) HouseBank, HouseBankAccount, IsRegisterOnly, LegacyReference, Note;
+  field ( readonly ) AccountingDocument, FiscalYear, LocalLastChangedAt;
 
   mapping for ztboe_item
     {
@@ -118,6 +135,8 @@ etag master LocalLastChangedAt
       IsRegisterOnly     = register_only;
       LegacyReference    = legacy_reference;
       Note               = note;
+      AccountingDocument = accounting_document;
+      FiscalYear         = fiscal_year;
       LocalLastChangedAt = local_last_changed_at;
     }
 }
@@ -129,7 +148,7 @@ lock dependent by _Run
 authorization dependent by _Run
 etag master LocalLastChangedAt
 {
-  // a message is created with its cheque and deleted with it; nothing changes it from outside.
+  // a message is created for its cheque and deleted with it; nothing changes it afterwards.
   // Internal, not absent: a draft-enabled entity needs update and delete for the draft handling itself
   internal update;
   internal delete;
@@ -138,9 +157,8 @@ etag master LocalLastChangedAt
   association _Item { with draft; }
 
   field ( readonly, numbering : managed ) MessageUUID;
-  field ( readonly ) ItemUUID, RunUUID, Severity, ColumnName, MessageID, MessageNumber;
-  field ( readonly ) MessageVariable1, MessageVariable2, MessageVariable3, MessageVariable4, MessageText;
-  field ( readonly ) LocalLastChangedAt;
+  // the other fields are given when the message is created; without an update from outside they never change
+  field ( readonly ) ItemUUID, LocalLastChangedAt;
 
   mapping for ztboe_msg
     {
