@@ -21,6 +21,9 @@ define root view entity ZR_BoEMigrationRun
       file_name             as FileName,
       item_count            as ItemCount,
       error_count           as ErrorCount,
+      migrated_count        as MigratedCount,
+      job_name              as JobName,
+      job_count             as JobCount,
       @Semantics.user.createdBy: true
       created_by            as CreatedBy,
       @Semantics.systemDateTime.createdAt: true

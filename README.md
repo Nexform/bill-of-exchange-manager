@@ -1,10 +1,11 @@
 # Bill of Exchange Manager
 
 > **Status: pre-release.** Phase 0 (validation) is in progress and the core is being
-> built in slices. `src/` holds the first two - the posting contract
-> `ZIF_BOE_POSTING`, the status rules and the adapter lookup, and the migration run
-> with the upload of the migration file. Nothing here is ready to install in a
-> customer system.
+> built in slices. `src/` holds the migration workbench up to the posting: upload and
+> check of the migration file, the action *Migrate* and its background job. The
+> posting adapter for Private Edition / on-premise is still missing, so a cheque that
+> needs an accounting document ends as *Failed* for now. Nothing here is ready to
+> install in a customer system.
 
 A clean-core tool for **cheques and bills of exchange** (επιταγές, συναλλαγματικές)
 in **SAP S/4HANA Cloud Public Edition, Private Edition and on-premise**, built for
@@ -23,9 +24,10 @@ one adapter per edition.
 3. [Package and parts](#package-and-parts)
 4. [Installation](#installation)
 5. [Migration file](#migration-file)
-6. [Development](#development)
-7. [Checks](#checks)
-8. [License](#license)
+6. [Migration](#migration)
+7. [Development](#development)
+8. [Checks](#checks)
+9. [License](#license)
 
 ## Editions
 
@@ -92,7 +94,12 @@ keeps its own.
 4. Check that the wrapper objects (`*BOE_WRAP*`) are released for use in ABAP
    Cloud (API state, contract C1). If your abapGit version did not carry the
    release state, set it in ADT; otherwise the adapter does not activate.
-5. Register the posting adapter in the adapter registry (`ZTBOE_ADAPTER`); until
+5. Check that the job catalog entry and the job template `ZBOE_MIGRATION` have
+   arrived. If your abapGit version does not support the object types `SAJC` and
+   `SAJT`, create both in ADT: the catalog entry with class `ZCL_BOE_MIGRATION_JOB`, the
+   template on top of it. Without the template the action *Migrate* ends in a runtime
+   error and the run stays as it was.
+6. Register the posting adapter in the adapter registry (`ZTBOE_ADAPTER`); until
    then the core posts nothing.
 
 Where the customer does not allow abapGit, pull into one system (for example a
@@ -137,6 +144,24 @@ every row becomes a cheque of the run with status *Ready* or *Has errors*, and
 what is wrong with a row is listed with it. Errors are corrected in the file,
 which is then uploaded and checked again.
 
+## Migration
+
+**Migrate** hands a checked run to a background job. It is available when the file has
+no cheque with errors: one run is one complete file, so its totals can be compared with
+the legacy system.
+
+- The job posts one cheque after the other and commits each document on its own. A
+  cheque ends as *Migrated*, with its accounting document, or as *Failed*, with the
+  messages of accounting. A cheque marked `REGISTER_ONLY` is migrated without a document.
+- When cheques have failed, **Migrate** can be repeated and takes only the cheques that
+  are not migrated yet. The same holds when the job broke off: before a cheque is posted
+  again, the job looks for a document of the earlier attempt.
+- Once a cheque of a run is migrated, the run can no longer be changed or deleted. A row
+  that failed because of its own values goes, corrected, into the file of a new run. As
+  long as no cheque is migrated, the run stays open for a new file.
+
+The user who presses **Migrate** needs the authorization to schedule background jobs.
+
 ## Development
 
 1. In an S/4HANA 2022 system, create `Z_BOE` with ABAP language version
@@ -163,6 +188,33 @@ Core logic is written to be testable without the system: ABAP Unit tests with
 test doubles for `ZIF_BOE_POSTING` and for every other dependency on SAP
 standard, so that they also run off-stack.
 
+**Posting cheques from another program.** The class that posts the cheques of a run,
+`ZCL_BOE_MIGRATION_PROCESSOR`, knows neither the run nor the application. A report can
+hand it cheques of its own:
+
+```abap
+DATA processor TYPE REF TO zif_boe_migration_processor.
+processor = NEW zcl_boe_migration_processor( NEW zcl_boe_posting_provider( ) ).
+
+DATA(outcomes) = processor->process( VALUE #(
+  company_code = 'GR01'
+  posting_date = '20261231'
+  cheques      = VALUE #( ( posting_id = posting_id " a UUID the program keeps
+                            item       = VALUE #( boe_number    = '00123456'
+                                                  customer      = '0000100001'
+                                                  amount        = '1500.00'
+                                                  currency      = 'EUR'
+                                                  due_date      = '20270331'
+                                                  target_status = zif_boe_status_rules=>status-in_portfolio ) ) ) ) ).
+```
+
+Every cheque comes back with its status, its document and its messages. Three things are
+up to the calling program: it checks the cheques first (`ZCL_BOE_ITEM_VALIDATOR` can do
+that), it has no uncommitted changes, because every document is committed on its own, and
+it keeps the `posting_id` of each cheque. With the same id and `is_retry` set, a repeated
+call finds the document instead of posting it twice. An object that implements
+`ZIF_BOE_MIGRATION_LISTENER` is told about each cheque while the batch is running.
+
 ## Checks
 
 `npm run check` runs abaplint, the language version check, then the core's unit
@@ -172,7 +224,7 @@ to `main`, and builds branch `public` after every merge.
 | Script | What it does |
 |---|---|
 | `npm run lint` | abaplint with `abaplint.json` (the on-premise template of `abap-llm-rulebook`) on all of `src/`, at release 7.57, the minimum release of this repository. `forbidden_identifier` enforces the core boundary: a core object that names a `BOE_ONPREM` or `BOE_WRAP` object fails |
-| `npm run language` | every object except the wrapper must be serialized as ABAP for Cloud Development (`<UNICODE>5` for classes and interfaces, `<ABAP_LANGUAGE_VERSION>5` for the rest): a core object set to Standard ABAP by mistake would not import into Public Edition. A domain, data element, table, CDS view, access control, behavior definition, service definition or service binding without the element (`<ABAP_LANGU_VERSION>` for the last three) fails too - that is how abapGit serializes Standard ABAP for them. Metadata extensions and message classes carry no language version in their file and are not covered |
+| `npm run language` | every object except the wrapper must be serialized as ABAP for Cloud Development (`<UNICODE>5` for classes and interfaces, `<ABAP_LANGUAGE_VERSION>5` for the rest): a core object set to Standard ABAP by mistake would not import into Public Edition. A domain, data element, table, CDS view, access control, behavior definition, service definition or service binding without the element (`<ABAP_LANGU_VERSION>` for the last three) fails too - that is how abapGit serializes Standard ABAP for them. Job catalog entries and job templates name it in their JSON file. Metadata extensions and message classes carry no language version in their file and are not covered |
 | `npm test` | transpiles the core with the abaplint transpiler (`abap_transpile.json`, libraries from [open-abap](https://github.com/open-abap)) and runs its ABAP Unit tests on Node.js, with an in-memory SQLite database |
 
 An empty `src/`, or a core without a test class, is skipped.
@@ -185,12 +237,14 @@ commits it to `public` only when it passes.
 
 Two deviations from the plain setup, both forced by what the tools support:
 `abap_transpile.json` also leaves out access controls (`*.dcls.*` — the transpiler
-rejects the object type), job classes (`zcl_boe_*_job` — they implement SAP
-interfaces that open-abap does not have), the views of the business objects
-(`zr_*.ddls`, `zc_*.ddls` — the transpiler builds a database view per CDS view and
-cannot build one with an association) and the text views of fixed values
+rejects the object type), the classes at the edge of the core (`zcl_boe_*_job` and
+`zcl_boe_*_scheduler` use the job framework of SAP, which open-abap does not have, and
+`zcl_boe_*_store` needs the RAP runtime), the views of the business objects and the
+parameters of their actions (`zr_*.ddls`, `zc_*.ddls`, `za_*.ddls` — the transpiler builds
+a database view per CDS view and cannot build one with an association) and the text views of fixed values
 (`zi_boe*text.ddls` — they select from a table function of SAP); abaplint still
-checks all of them. And `unused_ddic` in `abaplint.json` skips
+checks all of them, except that it cannot check the syntax of the job class: it does
+not know the job interfaces of SAP. And `unused_ddic` in `abaplint.json` skips
 the `ZTBOE_*` tables, because a table read only by a CDS view or named as draft
 table of a behavior definition does not count as referenced.
 
@@ -198,8 +252,8 @@ table of a behavior definition does not count as referenced.
 ABAP: the ABAP Cloud restrictions of the core and the adapter are enforced by the
 syntax check in the system, which the code has passed before abapGit pushes it,
 and the release state of the SAP objects they use by ATC. The adapter and the
-wrapper post through SAP FI, and the behavior pools (`zbp_*`) need the RAP
-runtime: their tests run only in the system. The boundary check sees static
+wrapper post through SAP FI, and the behavior pools (`zbp_*`) and the store of a run
+(`ZCL_BOE_MIGRATION_STORE`) need the RAP runtime: their tests run only in the system. The boundary check sees static
 references only; a lookup by name at runtime (`CREATE OBJECT … TYPE (name)`) is
 not a reference and is how the core finds its adapter.
 

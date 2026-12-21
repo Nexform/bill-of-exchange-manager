@@ -28,9 +28,22 @@ CLASS lcl_run_factory DEFINITION FINAL CREATE PRIVATE.
     CLASS-METHODS inject_run_check
       IMPORTING run_check TYPE REF TO zif_boe_run_check.
 
+    "! The background jobs that migrate runs.
+    "!
+    "! @parameter result | The job scheduling
+    CLASS-METHODS job_scheduler
+      RETURNING VALUE(result) TYPE REF TO zif_boe_job_scheduler.
+
+    "! Test hook: replaces the production job scheduling until reset.
+    "!
+    "! @parameter job_scheduler | Double to hand out, or unbound to restore the default
+    CLASS-METHODS inject_job_scheduler
+      IMPORTING job_scheduler TYPE REF TO zif_boe_job_scheduler.
+
   PRIVATE SECTION.
     CLASS-DATA master_data_override TYPE REF TO zif_boe_master_data.
     CLASS-DATA run_check_override TYPE REF TO zif_boe_run_check.
+    CLASS-DATA job_scheduler_override TYPE REF TO zif_boe_job_scheduler.
 ENDCLASS.
 
 
@@ -61,12 +74,23 @@ CLASS lcl_run_factory IMPLEMENTATION.
   METHOD inject_run_check.
     run_check_override = run_check.
   ENDMETHOD.
+
+  METHOD job_scheduler.
+    result = COND #( WHEN job_scheduler_override IS BOUND
+                     THEN job_scheduler_override
+                     ELSE NEW zcl_boe_job_scheduler( ) ).
+  ENDMETHOD.
+
+  METHOD inject_job_scheduler.
+    job_scheduler_override = job_scheduler.
+  ENDMETHOD.
 ENDCLASS.
 
 
 "! <p class="shorttext" lang="EN">Behavior implementation of ZR_BoEMigrationRun</p>
-"! The initial status and the checks of the run header, and the check of the
-"! migration file, which turns the file into the cheques of the run.
+"! The initial status and the checks of the run header, the check of the
+"! migration file, which turns the file into the cheques of the run, and the
+"! statuses of the run around the background job that migrates it.
 "! Every validation reports into its own state area, so that the framework
 "! replaces the messages of an earlier run instead of piling them up.
 CLASS lhc_run DEFINITION INHERITING FROM cl_abap_behavior_handler.
@@ -83,6 +107,8 @@ CLASS lhc_run DEFINITION INHERITING FROM cl_abap_behavior_handler.
     TYPES run_read TYPE STRUCTURE FOR READ RESULT zr_boemigrationrun\\run.
     "! Runs whose cheques are to be read.
     TYPES runs_with_cheques TYPE TABLE FOR READ IMPORT zr_boemigrationrun\\run\_items.
+    "! Statuses of the cheques of one run.
+    TYPES cheque_statuses TYPE STANDARD TABLE OF zboe_item_status WITH EMPTY KEY.
 
     "! Grants every operation: an operation that gets no verdict stays allowed.
     "! Authorizations are added as the last step before the first productive
@@ -93,13 +119,34 @@ CLASS lhc_run DEFINITION INHERITING FROM cl_abap_behavior_handler.
     METHODS get_global_authorizations FOR GLOBAL AUTHORIZATION
       IMPORTING REQUEST requested_authorizations FOR run RESULT result.
 
-    "! Tells for every run whether its file can be checked now.
+    "! Tells for every run what can be done with it now.
     "!
     "! @parameter keys               | Runs the framework asks about
     "! @parameter requested_features | Features the framework asks about
-    "! @parameter result             | Action checkFile per run: enabled or disabled
+    "! @parameter result             | Change, deletion and actions per run: enabled or disabled
     METHODS get_instance_features FOR INSTANCE FEATURES
       IMPORTING keys REQUEST requested_features FOR run RESULT result.
+
+    "! Tells whether a run may still be changed or deleted.
+    "! A run that has no status yet is just being created.
+    METHODS is_changeable
+      IMPORTING run           TYPE run_read
+      RETURNING VALUE(result) TYPE abap_bool.
+
+    "! Tells whether the file of a run can be checked.
+    METHODS can_be_checked
+      IMPORTING run           TYPE run_read
+      RETURNING VALUE(result) TYPE abap_bool.
+
+    "! Tells whether the cheques of a run can be handed to a background job.
+    METHODS can_be_migrated
+      IMPORTING run           TYPE run_read
+      RETURNING VALUE(result) TYPE abap_bool.
+
+    "! Tells whether the background job of a run ended without finishing the run.
+    METHODS is_job_lost
+      IMPORTING run           TYPE run_read
+      RETURNING VALUE(result) TYPE abap_bool.
 
     "! Reads the file of a run and replaces its cheques by the cheques of the file.
     "! A file that is unusable as a whole fails the action and leaves the cheques
@@ -109,6 +156,41 @@ CLASS lhc_run DEFINITION INHERITING FROM cl_abap_behavior_handler.
     "! @parameter result | The runs after the check
     METHODS checkfile FOR MODIFY
       IMPORTING keys FOR ACTION run~checkfile RESULT result.
+
+    "! Queues a run for its migration; the save sequence schedules the job.
+    "!
+    "! @parameter keys   | Runs to migrate
+    "! @parameter result | The runs, queued
+    METHODS migrate FOR MODIFY
+      IMPORTING keys FOR ACTION run~migrate RESULT result.
+
+    "! The background job takes a run over. Only a queued run is handed out, so
+    "! that two jobs never work on the same run.
+    "!
+    "! @parameter keys | Runs the job starts with
+    METHODS startprocessing FOR MODIFY
+      IMPORTING keys FOR ACTION run~startprocessing.
+
+    "! The background job is done with a run: counts what is migrated and sets
+    "! the status that follows from it.
+    "!
+    "! @parameter keys | Runs the job has finished
+    METHODS finishprocessing FOR MODIFY
+      IMPORTING keys FOR ACTION run~finishprocessing.
+
+    "! Decides the status of a run after its processing.
+    "!
+    "! @parameter statuses | Statuses of the cheques of the run
+    "! @parameter result   | Status of the run
+    METHODS status_after
+      IMPORTING statuses      TYPE cheque_statuses
+      RETURNING VALUE(result) TYPE zboe_run_status.
+
+    "! Counts the cheques that are in a status.
+    METHODS number_of
+      IMPORTING statuses      TYPE cheque_statuses
+                status        TYPE zboe_item_status
+      RETURNING VALUE(result) TYPE i.
 
     "! Removes the cheques of a run whose file or company code has changed.
     "!
@@ -166,24 +248,68 @@ CLASS lhc_run IMPLEMENTATION.
   METHOD get_instance_features.
     READ ENTITIES OF zr_boemigrationrun IN LOCAL MODE
          ENTITY run
-         FIELDS ( status filename )
+         FIELDS ( status filename itemcount errorcount jobname jobcount )
          WITH CORRESPONDING #( keys )
          RESULT DATA(runs)
          FAILED failed.
 
     LOOP AT runs INTO DATA(run).
-      " the check reads the file that is saved: a draft is saved first. The name stands for the file -
-      " reading the content itself only to see whether there is one would be expensive
-      DATA(can_be_checked) = xsdbool(     run-%is_draft = if_abap_behv=>mk-off
-                                      AND run-status    = zif_boe_migration=>run_status-open
-                                      AND run-filename IS NOT INITIAL ).
+      DATA(change_control) = COND #( WHEN is_changeable( run ) = abap_true
+                                     THEN if_abap_behv=>fc-o-enabled
+                                     ELSE if_abap_behv=>fc-o-disabled ).
 
       INSERT VALUE #( %tky              = run-%tky
-                      %action-checkfile = COND #( WHEN can_be_checked = abap_true
+                      %update           = change_control
+                      %delete           = change_control
+                      %action-edit      = change_control
+                      %action-checkfile = COND #( WHEN can_be_checked( run ) = abap_true
+                                                  THEN if_abap_behv=>fc-o-enabled
+                                                  ELSE if_abap_behv=>fc-o-disabled )
+                      %action-migrate   = COND #( WHEN can_be_migrated( run ) = abap_true
                                                   THEN if_abap_behv=>fc-o-enabled
                                                   ELSE if_abap_behv=>fc-o-disabled ) )
              INTO TABLE result.
     ENDLOOP.
+  ENDMETHOD.
+
+  METHOD is_changeable.
+    result = xsdbool( run-status = zif_boe_migration=>run_status-open OR run-status IS INITIAL ).
+  ENDMETHOD.
+
+  METHOD can_be_checked.
+    " the check reads the file that is saved: a draft is saved first. The name stands for the file -
+    " reading the content itself only to see whether there is one would be expensive
+    result = xsdbool(     run-%is_draft = if_abap_behv=>mk-off
+                      AND run-status    = zif_boe_migration=>run_status-open
+                      AND run-filename IS NOT INITIAL ).
+  ENDMETHOD.
+
+  METHOD can_be_migrated.
+    IF run-%is_draft = if_abap_behv=>mk-on.
+      RETURN.
+    ENDIF.
+
+    CASE run-status.
+      WHEN zif_boe_migration=>run_status-open OR zif_boe_migration=>run_status-completed_with_errors.
+        " one run is one complete file: a file with an error is corrected before anything is posted
+        result = xsdbool( run-itemcount > 0 AND run-errorcount = 0 ).
+      WHEN zif_boe_migration=>run_status-queued OR zif_boe_migration=>run_status-in_process.
+        result = is_job_lost( run ).
+      WHEN OTHERS.
+        " completed or cancelled: nothing is left to migrate
+        result = abap_false.
+    ENDCASE.
+  ENDMETHOD.
+
+  METHOD is_job_lost.
+    IF run-jobname IS INITIAL.
+      " a queued run gets its job when it is saved: until then there is nothing to lose
+      RETURN.
+    ENDIF.
+
+    DATA(is_active) = lcl_run_factory=>job_scheduler( )->is_active( VALUE #( name   = run-jobname
+                                                                             number = run-jobcount ) ).
+    result = xsdbool( is_active = abap_false ).
   ENDMETHOD.
 
   METHOD checkfile.
@@ -237,6 +363,114 @@ CLASS lhc_run IMPLEMENTATION.
     result = VALUE #( FOR checked_run IN checked_runs
                       ( %tky   = checked_run-%tky
                         %param = checked_run ) ).
+  ENDMETHOD.
+
+  METHOD migrate.
+    " the job of an earlier attempt says nothing about this one, so its name goes
+    MODIFY ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+           ENTITY run
+           UPDATE FIELDS ( status jobname jobcount )
+           WITH VALUE #( FOR key IN keys
+                         ( %tky   = key-%tky
+                           status = zif_boe_migration=>run_status-queued ) )
+           FAILED failed
+           REPORTED reported.
+
+    " the action returns the whole run, so the whole run is read
+    READ ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+         ENTITY run
+         ALL FIELDS WITH CORRESPONDING #( keys )
+         RESULT DATA(queued_runs).
+
+    LOOP AT queued_runs INTO DATA(run).
+      INSERT VALUE #( %tky   = run-%tky
+                      %param = run ) INTO TABLE result.
+
+      MESSAGE s080(zboe) INTO DATA(text) ##NEEDED.
+      INSERT VALUE #( %tky = run-%tky
+                      %msg = new_message( id       = sy-msgid
+                                          number   = sy-msgno
+                                          severity = if_abap_behv_message=>severity-success ) )
+             INTO TABLE reported-run.
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD startprocessing.
+    READ ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+         ENTITY run
+         FIELDS ( status )
+         WITH CORRESPONDING #( keys )
+         RESULT DATA(runs)
+         FAILED failed.
+
+    LOOP AT runs INTO DATA(run) WHERE status <> zif_boe_migration=>run_status-queued.
+      MESSAGE e081(zboe) INTO DATA(text) ##NEEDED.
+      INSERT VALUE #( %tky = run-%tky ) INTO TABLE failed-run.
+      INSERT VALUE #( %tky                        = run-%tky
+                      %op-%action-startprocessing = if_abap_behv=>mk-on
+                      %msg                        = new_message( id       = sy-msgid
+                                                                 number   = sy-msgno
+                                                                 severity = if_abap_behv_message=>severity-error ) )
+             INTO TABLE reported-run.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+           ENTITY run
+           UPDATE FIELDS ( status )
+           WITH VALUE #( FOR queued IN runs
+                         WHERE ( status = zif_boe_migration=>run_status-queued )
+                         ( %tky   = queued-%tky
+                           status = zif_boe_migration=>run_status-in_process ) ).
+  ENDMETHOD.
+
+  METHOD finishprocessing.
+    DATA finished_runs TYPE TABLE FOR UPDATE zr_boemigrationrun\\run.
+
+    READ ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+         ENTITY run BY \_items
+         FIELDS ( runuuid itemstatus )
+         WITH CORRESPONDING #( keys )
+         RESULT DATA(cheques)
+         FAILED failed.
+
+    LOOP AT keys INTO DATA(key).
+      DATA(statuses) = VALUE cheque_statuses( FOR cheque IN cheques
+                                              WHERE ( runuuid = key-runuuid )
+                                              ( cheque-itemstatus ) ).
+
+      INSERT VALUE #( %tky          = key-%tky
+                      status        = status_after( statuses )
+                      migratedcount = number_of( statuses = statuses
+                                                 status   = zif_boe_migration=>item_status-migrated ) )
+             INTO TABLE finished_runs.
+    ENDLOOP.
+
+    MODIFY ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+           ENTITY run
+           UPDATE FIELDS ( status migratedcount )
+           WITH finished_runs
+           FAILED DATA(update_failed).
+
+    INSERT LINES OF update_failed-run INTO TABLE failed-run.
+  ENDMETHOD.
+
+  METHOD status_after.
+    DATA(migrated) = number_of( statuses = statuses
+                                status   = zif_boe_migration=>item_status-migrated ).
+    DATA(unresolved) = number_of( statuses = statuses
+                                  status   = zif_boe_migration=>item_status-in_process ).
+
+    " without a single document - and without a doubt about one - the file may still be replaced
+    result = COND #( WHEN lines( statuses ) = migrated    THEN zif_boe_migration=>run_status-completed
+                     WHEN migrated = 0 AND unresolved = 0 THEN zif_boe_migration=>run_status-open
+                     ELSE zif_boe_migration=>run_status-completed_with_errors ).
+  ENDMETHOD.
+
+  METHOD number_of.
+    result = REDUCE #( INIT count = 0
+                       FOR entry IN statuses
+                       WHERE ( table_line = status )
+                       NEXT count = count + 1 ).
   ENDMETHOD.
 
   METHOD discardcheck.
@@ -457,5 +691,88 @@ CLASS lhc_run IMPLEMENTATION.
                       %element-postingdate = if_abap_behv=>mk-on )
              INTO TABLE reported-run.
     ENDLOOP.
+  ENDMETHOD.
+ENDCLASS.
+
+
+"! <p class="shorttext" lang="EN">Behavior implementation of ZR_BoEMigrationItem</p>
+"! What the background job reports about a cheque.
+CLASS lhc_item DEFINITION INHERITING FROM cl_abap_behavior_handler.
+  PRIVATE SECTION.
+    "! Stores the outcome of a cheque. The messages of an earlier attempt go; what
+    "! the check of the file said about the cheque stays.
+    "!
+    "! @parameter keys | Cheques with status and document
+    METHODS recordresult FOR MODIFY
+      IMPORTING keys FOR ACTION item~recordresult.
+ENDCLASS.
+
+
+CLASS lhc_item IMPLEMENTATION.
+  METHOD recordresult.
+    READ ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+         ENTITY item BY \_messages
+         FIELDS ( columnname )
+         WITH CORRESPONDING #( keys )
+         RESULT DATA(messages).
+
+    " a message of the file check names a column of the file, a message of accounting does not
+    MODIFY ENTITIES OF zr_boemigrationrun IN LOCAL MODE
+           ENTITY message
+           DELETE FROM VALUE #( FOR message IN messages
+                                WHERE ( columnname IS INITIAL )
+                                ( %tky = message-%tky ) )
+           ENTITY item
+           UPDATE FIELDS ( itemstatus accountingdocument fiscalyear )
+           WITH VALUE #( FOR key IN keys
+                         ( %tky               = key-%tky
+                           itemstatus         = key-%param-itemstatus
+                           accountingdocument = key-%param-accountingdocument
+                           fiscalyear         = key-%param-fiscalyear ) )
+           FAILED failed
+           REPORTED reported.
+  ENDMETHOD.
+ENDCLASS.
+
+
+"! <p class="shorttext" lang="EN">Save sequence of ZR_BoEMigrationRun</p>
+"! Schedules the background job of a queued run. It happens here and not in the
+"! action, so that a run that is not saved in the end leaves no job behind.
+CLASS lsc_run DEFINITION INHERITING FROM cl_abap_behavior_saver.
+  PROTECTED SECTION.
+    METHODS save_modified REDEFINITION.
+
+  PRIVATE SECTION.
+    "! Schedules the job of a run and notes it in the run.
+    "!
+    "! @parameter run_uuid | The run
+    METHODS schedule_job
+      IMPORTING run_uuid TYPE sysuuid_x16.
+ENDCLASS.
+
+
+CLASS lsc_run IMPLEMENTATION.
+  METHOD save_modified.
+    LOOP AT update-run INTO DATA(run)
+         WHERE status = zif_boe_migration=>run_status-queued AND %control-status = if_abap_behv=>mk-on.
+      schedule_job( run-runuuid ).
+    ENDLOOP.
+  ENDMETHOD.
+
+  METHOD schedule_job.
+    TRY.
+        DATA(job) = lcl_run_factory=>job_scheduler( )->schedule( run_uuid ).
+      CATCH zcx_boe_migration INTO DATA(not_scheduled).
+        " too late to reject the save with a message: the runtime error takes it back as a
+        " whole, so that no run waits for a job that does not exist
+        RAISE SHORTDUMP not_scheduled.
+    ENDTRY.
+
+    " the key of the job is known only now, when the business object takes no more changes
+    UPDATE ztboe_run
+      SET job_name  = @job-name,
+          job_count = @job-number
+      WHERE run_uuid = @run_uuid.
+    ASSERT sy-subrc = 0.
   ENDMETHOD.
 ENDCLASS.

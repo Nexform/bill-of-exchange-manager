@@ -3,9 +3,9 @@
   "exclude_filter": [
     "/[^/]*boe_(onprem|wrap)[^/]*$",
     "/zbp_[^/]*$",
-    "/zcl_boe_[^/]*_job\\.clas\\.[^/]*$",
+    "/zcl_boe_[^/]*_(job|scheduler|store)\\.clas\\.[^/]*$",
     "/[^/]*\\.dcls\\.[^/]*$",
-    "/z[rc]_[^/]*\\.ddls\\.[^/]*$",
+    "/z[acr]_[^/]*\\.ddls\\.[^/]*$",
     "/zi_boe[^/]*text\\.ddls\\.[^/]*$"
   ],
   "output_folder": "output",

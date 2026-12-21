@@ -9,7 +9,8 @@
 // domains, data elements, tables, CDS views, access controls, behavior
 // definitions, service definitions and bindings - a file without it is therefore
 // Standard ABAP and a violation. Types that never carry it (DDLX, MSAG) cannot
-// be checked here.
+// be checked here. Job catalog entries and job templates (SAJC, SAJT) come as JSON
+// with "abapLanguageVersion"; there, too, a missing value means Standard ABAP.
 //
 // Every object except the wrapper (names containing BOE_WRAP) must be ABAP for
 // Cloud Development: the core because it also goes to S/4HANA Cloud Public
@@ -22,6 +23,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 const CLOUD = "5";
+const CLOUD_JSON = "cloudDevelopment";
+const JOB = /\.(sajc|sajt)\.json$/i;
 const SOURCE = /\.(clas|intf)\.xml$/i;
 const MARKED = /\.(doma|dtel|tabl|ddls|dcls|bdef|srvd|srvb)\.xml$/i;
 const expected = `expected ABAP for Cloud Development (${CLOUD})`;
@@ -33,6 +36,13 @@ export function cloudViolations(repository) {
   }
   const violations = [];
   for (const file of readdirSync(source)) {
+    if (JOB.test(file) && !/boe_wrap/i.test(file)) {
+      const version = JSON.parse(readFileSync(join(source, file), "utf8")).header?.abapLanguageVersion;
+      if (version !== CLOUD_JSON) {
+        violations.push(`${file}: language version "${version ?? "none"}", ${expected}`);
+      }
+      continue;
+    }
     if (!file.endsWith(".xml") || file === "package.devc.xml" || /boe_wrap/i.test(file)) {
       continue;
     }
