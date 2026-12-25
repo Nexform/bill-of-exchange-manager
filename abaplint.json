@@ -23,14 +23,12 @@
       ]
     },
     "check_syntax": {
-      "severity": "Warning",
       "exclude": [
         "zcl_boe_.*_job\\.clas\\.abap",
         "zbp_.*\\.clas\\.(locals_imp|testclasses)\\.abap"
       ]
     },
     "unknown_types": {
-      "severity": "Warning",
       "exclude": [
         "zbp_.*\\.clas\\.(locals_imp|testclasses)\\.abap"
       ]
